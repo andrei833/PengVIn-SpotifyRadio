@@ -224,7 +224,7 @@ int main(int argc,char** argv) {
     check(sound->peak.load()>1900 && sound->peak.load()<2100,"crash recovery restores Spotify volume limits as well as its route");
     sound->volume(1.f);
     auto mock=std::make_unique<MockSpotify>();
-    mock->playing=false;
+    mock->playing=true;
     const auto file=std::string(std::getenv("SR_TEST_ROOT"))+"/SpotifyRadio.ini";
     { std::ofstream ini(file); ini << "invalid legacy INI must be ignored\n"; }
     { std::ofstream saved(std::filesystem::path(data)/"volume"); saved << "0\n"; }
@@ -233,12 +233,16 @@ int main(int argc,char** argv) {
     check(!spotify_radio_create(data.c_str(),nullptr,error,sizeof error),"missing game output rejected");
     check(!spotify_radio_create(data.c_str(),&output,error,sizeof error),"duplicate runtime rejected");
     sr_state state{}; state.size=sizeof state; state.abi=SR_ABI; state.receiver_volume=1; state.radio_volume=1;
-    state.flags=SR_VALID|SR_SELECTED|SR_POWERED|SR_INTERIOR|SR_FOCUSED|SR_WHEEL;
+    state.flags=SR_VALID|SR_FOCUSED;
     auto pump=[&](int loops) {
         for (int n=0;n<loops;++n) { state.timestamp_ns=radio::monotonicNs(); check(spotify_radio_publish(runtime,&state)==0,"state publish"); std::this_thread::sleep_for(20ms); }
     };
+    pump(75);
+    check(!mock->playing && mock->pauseCount.load()==1 && mock->playCount.load()==0,
+        "startup on foot pauses Spotify exactly once before the station is first selected");
+    state.flags |= SR_SELECTED|SR_POWERED|SR_INTERIOR|SR_WHEEL;
     pump(150);
-    check(mock->playCount.load()==1,"entering vehicle starts a paused Spotify track through MPRIS");
+    check(mock->playCount.load()==1,"first station selection resumes the startup pause through MPRIS");
     check(host.samples.load()>10000,"autoplay delivers PCM through the game output callback");
     mock->playing=true; pump(60);
     const auto fullVolumePeak=host.peak.load();

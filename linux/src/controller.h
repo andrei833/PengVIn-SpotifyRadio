@@ -37,11 +37,11 @@ inline MixState mixState(const sr_state& s, uint64_t now) {
 // Decision and acknowledgement are separate: a failed D-Bus request never owns
 // a pause. Session-owner changes and explicit user transport invalidate ownership.
 class PlaybackPolicy {
-    bool owned_{}, autoTried_{}, selected_{};
+    bool owned_{}, autoTried_{};
     std::string owner_, track_, pending_, pendingTrack_;
     uint64_t deadline_{};
 public:
-    void reset() { owned_ = autoTried_ = selected_ = false; owner_.clear(); track_.clear(); pending_.clear(); deadline_=0; }
+    void reset() { owned_ = autoTried_ = false; owner_.clear(); track_.clear(); pending_.clear(); deadline_=0; }
     void userAction() { owned_ = false; pending_.clear(); }
     bool pending() const { return !pending_.empty(); }
     void sent(const std::string& method, uint64_t now, const Track& track) {
@@ -69,13 +69,11 @@ public:
         const auto f = state.flags;
         if (!(f & SR_SELECTED)) {
             autoTried_ = false;
-            // Only stop a player that this receiver previously controlled. Keep
-            // the transition pending until Pause succeeds, including retries.
-            if (selected_ && track.status == "Playing") return "Pause";
-            selected_ = false;
+            // Spotify belongs to the title while this mod is active, including
+            // before the first tuning. Retry until the player acknowledges Pause.
+            if (track.status == "Playing") return "Pause";
             return {};
         }
-        selected_ = true;
         const bool blocked = (f & SR_PAUSED) || !(f & SR_POWERED);
         if (blocked && !(f & (SR_PAUSED | SR_INTERIOR))) autoTried_ = false;
         if (blocked && track.status == "Playing") return "Pause";
