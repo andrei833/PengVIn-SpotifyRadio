@@ -1,16 +1,18 @@
 #pragma once
 #include "SpatialMix.h"
-#include "SpatialSettings.h"
+#include "SpatialParameters.h"
+#include <cstdint>
 
 namespace spotify_radio {
 class SpatialProcessor {
 public:
-    explicit SpatialProcessor(SpatialSettings config) : settings(config),
-        lowPass(1.0f - std::exp(-6.2831853f * settings.cutoff / 44100.0f)) {}
+    explicit SpatialProcessor(SpatialParameters config, float rate = 44100.0f) : settings(config),
+        sampleRate(std::isfinite(rate) && rate >= 8000 && rate <= 384000 ? rate : 44100.0f),
+        lowPass(1.0f - std::exp(-6.2831853f * std::min(settings.cutoff, sampleRate * 0.49f) / sampleRate)) {}
 
     void setRadioVolume(float volume) { settings.radioVolume = std::clamp(volume, 0.0f, 2.0f); }
 
-    bool render(const short* input, short* output, unsigned frames, StereoGain gain, LONG mode) {
+    bool render(const short* input, short* output, unsigned frames, StereoGain gain, int32_t mode) {
         if (!frames) return false;
         const float volume = ((mode & 1) ? settings.interior : settings.exterior) * settings.radioVolume;
         const float duck = (mode & 4) ? settings.cinematic : ((mode & 2) ? settings.dialogue : 1.0f);
@@ -29,14 +31,14 @@ public:
                 energy += sample * sample;
             }
         }
-        const float seconds = frames / 44100.0f;
+        const float seconds = frames / sampleRate;
         const float blockPower = static_cast<float>(energy / (2 * frames));
         if (blockPower > 0.0001f) {
             if (power <= 0) power = blockPower;
             power += (1.0f - std::exp(-seconds / 4.0f)) * (blockPower - power);
         }
         const float norm = settings.targetRms > 0 && power > 0
-            ? std::clamp(settings.targetRms / std::sqrt(power), 0.55f, 1.45f) : 1.0f;
+            ? std::clamp(settings.targetRms / std::sqrt(power), settings.minNormalizationGain, 1.45f) : 1.0f;
         const float blend = 1.0f - std::exp(-seconds * 1000.0f / settings.fadeMs);
         const StereoGain next{previous.left + (gain.left - previous.left) * blend,
                               previous.right + (gain.right - previous.right) * blend};
@@ -67,7 +69,8 @@ public:
 private:
     static short pcm(float value) { return static_cast<short>(std::clamp(value, -0.98f, 0.98f) * 32767); }
     static bool quiet(StereoGain gain) { return gain.left < 0.0001f && gain.right < 0.0001f; }
-    SpatialSettings settings;
+    SpatialParameters settings;
+    float sampleRate;
     float lowPass, filtered = 0, power = 0, cabin = 0;
     StereoGain previous{};
 };

@@ -20,6 +20,7 @@
 #include <tlhelp32.h>
 #include "SpatialMix.h"
 #include "SpatialBridge.h"
+#include "SpatialSettings.h"
 #include "SpatialProcessor.h"
 #include "FolderPlayer.h"
 #include "FolderControls.h"

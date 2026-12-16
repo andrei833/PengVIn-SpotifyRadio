@@ -6,6 +6,7 @@
 #include <cwchar>
 #include <string>
 #include "AudioSource.h"
+#include "SpatialParameters.h"
 #include "ModuleDirectory.h"
 
 namespace spotify_radio {
@@ -45,11 +46,7 @@ private:
     bool percent;
 };
 
-struct SpatialSettings {
-    float interior = 0.65f, exterior = 0.55f, range = 35.0f, cutoff = 2300.0f;
-    float radioVolume = 1.0f, dialogue = 0.48f, cinematic = 0.35f;
-    float targetRms = 0.126f, fadeMs = 170.0f;
-
+struct SpatialSettings : SpatialParameters {
     static SpatialSettings load(const wchar_t* file, AudioSource::Mode source) {
         SpatialSettings settings;
         const auto value = [&](const wchar_t* key, float fallback, float min, float max) {
