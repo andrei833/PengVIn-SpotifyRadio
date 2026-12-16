@@ -1,5 +1,7 @@
 # Spotify Radio v2.0.1
 
+Linux/PengVIn: a separate Spotify station with playback through PengVIn audio; see [linux/README.md](linux/README.md) for the pinned SDK, build, package, and pending manual title checklist.
+
 ![Spotify Radio station artwork](assets/SpotifyRadio.png)
 
 Spotify Radio is a Windows mod that brings your music to the game's radio wheel. It uses the WKTT station slot and supports Spotify desktop, YouTube Music through YTMDesktop, and local files. All three sources were tested in VODKA with both ViceHook and VISE. The maintainer confirmed the headphone switching and radio-wheel control fixes in-game.
