@@ -20,7 +20,7 @@ use std::{
     thread::JoinHandle,
 };
 // The launcher reads this ELF section without loading the mod.
-const MOD_INFO: &[u8] = br#"{"name":"Spotify Radio","author":"Spotify Radio contributors","version":"0.1.0","description":"Play Spotify through the title's radio."}"#;
+const MOD_INFO: &[u8] = br#"{"name":"Spotify Radio","author":"Dot","version":"0.1.0","description":"Keep Spotify running in the background. Spotify Radio temporarily redirects its PipeWire audio into a private capture stream and plays it through the title's radio. With Spotify selected and the radio wheel open: J or X (Square) for the previous track; L or B (Circle) for the next track."}"#;
 #[used]
 #[unsafe(link_section = ".pengvin.mod")]
 static MOD_METADATA: [u8; MOD_INFO.len()] = {
