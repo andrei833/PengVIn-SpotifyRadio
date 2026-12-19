@@ -97,7 +97,7 @@ own the same recovery journal.
 ## Ownership and shutdown
 
 Initialization only validates and stages hooks. A valid script tick registers a
-separate Spotify Radio station after the 22 original broadcast stations, then
+separate Spotify Radio station after the currently unlocked broadcast stations (at least 22), then
 starts the backend. WKTT remains available with its original audio and label.
 Registration can proceed while a stock station is playing.
 Selecting Spotify Radio in a vehicle starts a paused Spotify track. Leaving the vehicle or switching to another station
@@ -112,8 +112,10 @@ of stopped script ticks. Hooks only consume copied metadata and verify live UI
 identities before rebinding text; they never call desktop services.
 
 Shutdown disables publication, waits for active UI callbacks, joins the
-pause/audio workers, restores owned routes, closes the PengVIn stream, and restores
-the original station table/counts if they still match this mod's publication.
+pause/audio workers, restores owned routes, closes the PengVIn stream, and removes
+only its own station from the live registry, preserving later unlocks and sorting.
+Save loads that rebuild the registry automatically re-register Spotify. Allocation
+attempts are limited to eight per mod session, including initial registration.
 Title-owned station allocations and descriptors
 remain valid until process exit because the title can retain references to them.
 

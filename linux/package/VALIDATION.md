@@ -1,5 +1,25 @@
 # Validation results and remaining manual coverage
 
+## Secret-station regression — 2026-12-19
+
+All seven Linux CTest targets passed, including 21 Rust adapter tests. The new
+secret-unlock regression fails against the pre-fix registration code. Coverage
+includes moved stations, unlocked silent templates, rebuilt/replaced registries,
+the eight-allocation limit, live-table cleanup, write rollback and expanded wheels.
+
+The supplied save was tested with installed PengVIn `79daa3a3` in headless
+gamescope at 1280×720, with a private D-Bus/PipeWire session and Bubblewrap's
+read-only host filesystem. Separate XDG directories held saves and achievements.
+The game reached playable state with 23 existing unlocked stations (WKTT at slot
+21), then 24 including Spotify at slot 23. Loading the other supplied save moved
+Spotify to slot 22 and back to 23 as the unlocked count changed from 23 to 24;
+registration remained active. Full registry replacement is covered by mocked
+tests. The main achievement and configuration files retained their original
+SHA-256 hashes, although the sandbox itself unlocked achievements. No production
+Spotify session was connected during this test.
+
+## Earlier validation
+
 Main source checked: PengVIn `09d251cff52d798a21e78d4de49a16831adef5f5`,
 title 1.0.2.1 (timestamp 1794606036, image size 0x0B06D000), Linux x86-64.
 The package uses the ABI 2.5 prefix supported by main's ABI 2.6 loader.
@@ -14,8 +34,9 @@ PipeWire regression suite; the broader manual checklist below remains pending.
 All seven CTest targets passed on 2026-12-15. The launcher packaged-mod toggle's
 eight tests and quick build also passed. Automated coverage:
 
-- Station insertion preserves all 22 broadcasts, including WKTT; failed
-  publication rolls back; shutdown restores only an unchanged owned registry.
+- Station insertion preserves all unlocked broadcasts, including WKTT and secret
+  stations; failed publication rolls back. Shutdown removes only the owned
+  Spotify pointer from the live table, preserving later unlocks and sorting.
 - The host PCM API receives processed Spotify; its desktop sink stays silent.
 - Paused Spotify starts on vehicle entry; exit pauses/mutes; reentry resumes;
   explicit pause survives the title pause menu.
@@ -130,7 +151,8 @@ Keep before/after images of visible wheel changes and the mod log.
 
 - [ ] Start Spotify desktop playing a track. Launch with the package enabled.
       Confirm initialization succeeds while a stock station is selected.
-      Confirm 23 broadcast stations, including original WKTT and the separate
+      Confirm one more unlocked broadcast station than the save originally had
+      (23 on a baseline save), including original WKTT and the separate
       Spotify Radio station. Select Spotify Radio. Only PengVIn's audio output
       should carry Spotify; other applications keep their existing outputs.
 - [ ] Open the wheel. Verify the Spotify Radio label, title, artist, long UTF-8
