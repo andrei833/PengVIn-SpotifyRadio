@@ -133,7 +133,26 @@ struct Tile {
     rect: Rect,
     clip: Rect,
     selected: bool,
+    visible: bool,
     at: u64,
+}
+fn visible(s: &Services, mut w: usize, root: usize) -> bool {
+    // The native UI forwards +0x155 to its render object's visibility setter
+    // (0x591980 / 0x5915b0). Layout and app activation alone do not imply
+    // visibility: the radio carousel remains allocated behind the weapon menu.
+    for _ in 0..64 {
+        if s.u8(w + 0x155) != Some(1) {
+            return false;
+        }
+        if w == root {
+            return true;
+        }
+        let Some(parent) = s.ptr(w + 0x70) else {
+            return false;
+        };
+        w = parent;
+    }
+    false
 }
 fn tile(s: &Services, r: &Registry) -> Option<Tile> {
     let list = widget(s, r, r.list, LIST, 0x01d5b133)?;
@@ -162,11 +181,12 @@ fn tile(s: &Services, r: &Registry) -> Option<Tile> {
         if s.ptr(cell + 0x70) != Some(list) {
             continue;
         }
-        if empty.replace(content).is_some() {
+        if empty.replace((w, content)).is_some() {
             return None;
         }
     }
-    let mut rect = Rect::read(s, empty?)?;
+    let (image, content) = empty?;
+    let mut rect = Rect::read(s, content)?;
     // Children retain their layout origin while the carousel scrolls its list.
     rect.x += scroll.x - clip.x;
     rect.y += scroll.y - clip.y;
@@ -175,6 +195,7 @@ fn tile(s: &Services, r: &Registry) -> Option<Tile> {
         rect: rect.normalized(root)?,
         clip: clip.normalized(root)?,
         selected,
+        visible: visible(s, image, r.context + 0x18),
         at: now(),
     })
 }
@@ -192,11 +213,11 @@ pub fn update(s: &Services, context: usize) -> Option<bool> {
         let r = r.as_ref()?;
         (r.context == context).then_some(())?;
         tile(s, r)
-    })?;
+    });
     if let Ok(mut art) = ART.try_lock() {
-        art.tile = tile;
+        art.tile = tile.unwrap_or_default();
     }
-    Some(tile.selected)
+    tile.map(|t| t.selected)
 }
 struct Art {
     revision: u64,
@@ -237,6 +258,7 @@ static ART: Mutex<Art> = Mutex::new(Art {
             h: 0.,
         },
         selected: false,
+        visible: false,
         at: 0,
     },
 });
@@ -275,6 +297,7 @@ pub extern "C" fn draw(o: &Overlay) {
         }
         let Ok(mut art) = ART.try_lock() else { return };
         if art.flags & (WHEEL | PAUSED) != WHEEL
+            || !art.tile.visible
             || art.tile.at == 0
             || now().saturating_sub(art.tile.at) > 200_000_000
         {
@@ -406,6 +429,11 @@ mod tests {
         word(content + 0x70, cell);
         word(cell + 0x70, list);
         word(list + 0x70, viewport);
+        word(viewport + 0x70, context + 0x18);
+        let ancestors = [image, content, cell, list, viewport, context + 0x18];
+        for w in ancestors {
+            put(w + 0x155, &[1]);
+        }
         number(list + 0x1c4, 25);
         rect(context + 0x18, 0., 0., 3840., 2160.);
         rect(viewport, 1308., 64., 1224., 232.);
@@ -421,6 +449,23 @@ mod tests {
             let t = tile(&s, r.as_ref().unwrap()).unwrap();
             assert!((t.rect.x * 1280. - 604.).abs() < 0.01);
             assert!((t.rect.y * 720. - 24.).abs() < 0.01);
+            assert!(t.visible);
+            // Tab can hide a carousel ancestor while retaining its geometry,
+            // station selection and active radio app. Never paint through it.
+            for w in ancestors {
+                put(w + 0x155, &[0]);
+                let hidden = tile(&s, r.as_ref().unwrap()).unwrap();
+                assert!(hidden.selected);
+                assert!(!hidden.visible, "hidden ancestor {w:x}");
+                put(w + 0x155, &[1]);
+            }
+            assert!(tile(&s, r.as_ref().unwrap()).unwrap().visible);
+            // Unreadable parents and malformed cycles fail closed.
+            word(viewport + 0x70, context + 0x800000);
+            assert!(!tile(&s, r.as_ref().unwrap()).unwrap().visible);
+            word(viewport + 0x70, list);
+            assert!(!tile(&s, r.as_ref().unwrap()).unwrap().visible);
+            word(viewport + 0x70, context + 0x18);
         });
         rect(list, 812., 64., 6184., 232.);
         assert_eq!(selected(&s, context), Some(false));
