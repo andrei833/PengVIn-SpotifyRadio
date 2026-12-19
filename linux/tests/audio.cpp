@@ -91,6 +91,42 @@ public:
     }
     ~SoundFixture() { pw_thread_loop_stop(loop); pw_stream_destroy(source); pw_stream_destroy(sink); pw_thread_loop_destroy(loop); }
 };
+// Mirrors Discord's per-application capture node; all audio stays on the
+// isolated test server and terminates in memory.
+class CaptureFixture {
+    pw_thread_loop *loop{};
+    pw_stream *stream{};
+    static void process(void* data) {
+        auto& self=*static_cast<CaptureFixture*>(data);
+        auto* buffer=pw_stream_dequeue_buffer(self.stream); if (!buffer) return;
+        const auto& d=buffer->buffer->datas[0];
+        if (d.data && d.chunk) {
+            const auto* samples=reinterpret_cast<const short*>(static_cast<const char*>(d.data)+d.chunk->offset);
+            int peak=0;
+            for (uint32_t i=0;i<d.chunk->size/2;++i) peak=std::max(peak,std::abs(int(samples[i])));
+            auto old=self.peak.load(); while(old<peak && !self.peak.compare_exchange_weak(old,peak)) {}
+        }
+        pw_stream_queue_buffer(self.stream,buffer);
+    }
+public:
+    std::atomic<int> peak{};
+    CaptureFixture(const char* name,const std::string& target) {
+        loop=pw_thread_loop_new("share-test",nullptr);
+        static const auto events=[] {pw_stream_events e{};e.version=PW_VERSION_STREAM_EVENTS;e.process=process;return e;}();
+        auto* props=pw_properties_new(PW_KEY_NODE_NAME,name,PW_KEY_MEDIA_CLASS,"Stream/Input/Audio",
+            PW_KEY_TARGET_OBJECT,target.c_str(),PW_KEY_APP_NAME,"Screen share fixture",nullptr);
+        stream=pw_stream_new_simple(pw_thread_loop_get_loop(loop),"application capture",props,&events,this);
+        check(stream,"capture fixture stream");
+        uint8_t storage[1024];spa_pod_builder builder=SPA_POD_BUILDER_INIT(storage,sizeof storage);
+        spa_audio_info_raw format{};format.format=SPA_AUDIO_FORMAT_S16;format.rate=48000;format.channels=2;
+        format.position[0]=SPA_AUDIO_CHANNEL_FL;format.position[1]=SPA_AUDIO_CHANNEL_FR;
+        const spa_pod* params[]={spa_format_audio_raw_build(&builder,SPA_PARAM_EnumFormat,&format)};
+        check(pw_stream_connect(stream,PW_DIRECTION_INPUT,PW_ID_ANY,
+            pw_stream_flags(PW_STREAM_FLAG_MAP_BUFFERS|PW_STREAM_FLAG_AUTOCONNECT),params,1)>=0,"capture fixture connect");
+        check(pw_thread_loop_start(loop)>=0,"capture fixture start");
+    }
+    ~CaptureFixture(){pw_thread_loop_stop(loop);pw_stream_destroy(stream);pw_thread_loop_destroy(loop);}
+};
 // A host PCM consumer: the production adapter supplies PengVIn's Streams API.
 // Keeping it separate from the desktop sink proves there is no direct leakage.
 struct HostOutput {
@@ -181,15 +217,65 @@ int main(int argc,char** argv) {
     for (int n=0;n<100 && sound->peak.load()<1900;++n) std::this_thread::sleep_for(20ms);
     check(sound->peak.load()>1900 && sound->peak.load()<2100,"shutdown restores desktop route and the latest Spotify slider value");
     sound->volume(1.f);
+    // Reproduce the live Discord graph: independent captures of Spotify and
+    // game audio. Extra Spotify capture must not mute the game's PCM writer.
+    {
+        SoundFixture game("share-speakers","share-game","Game");
+        std::this_thread::sleep_for(150ms);
+        CaptureFixture gameCapture("share-game-capture","share-game");
+        std::unique_ptr<CaptureFixture> direct;
+        {
+            radio::PipeWireAudio audio(config,output);
+            radio::MixState state;state.hardMute=false;state.mode=1;state.gain={1,1};state.lifetime=400000000;
+            auto pump=[&](int n) {for(int i=0;i<n;++i){state.time=radio::monotonicNs();audio.update(state);audio.service(getpid());std::this_thread::sleep_for(20ms);}};
+            pump(40);
+            for (int attempt=0;attempt<3;++attempt) {
+                direct=std::make_unique<CaptureFixture>("share-spotify-capture",attempt%2 ? "radio-test-spotify" : graph->serial("radio-test-spotify"));
+                pump(25);
+                host.peak=0;direct->peak=0;gameCapture.peak=0;
+                pump(10);
+                check(host.peak.load()>9000,"screen sharing preserves in-game Spotify");
+                check(direct->peak.load()==0 && graph->linksTo("radio-test-spotify","share-spotify-capture")==0,"sharing excludes direct Spotify capture");
+                check(gameCapture.peak.load()>9000 && graph->linksTo("share-game","share-game-capture")==2,"game capture remains connected");
+                check(graph->linksTo("share-game","share-speakers")==2,"game speaker routing is untouched");
+                state.volume=.25f; pump(50); host.peak=0; pump(10);
+                if (!(host.peak.load()>2400 && host.peak.load()<2700 && direct->peak.load()==0))
+                    std::fprintf(stderr,"share volume: game=%d direct=%d\n",host.peak.load(),direct->peak.load());
+                check(host.peak.load()>2400 && host.peak.load()<2700 && direct->peak.load()==0,"shared Spotify cannot bypass the game volume slider");
+                state.volume=1; state.hardMute=true; pump(10);host.peak=0;pump(10);
+                check(host.peak.load()==0 && direct->peak.load()==0,"shared Spotify cannot bypass game pause");
+                state.hardMute=false;
+                if (attempt<2) {direct.reset();pump(5);}
+            }
+        }
+        std::this_thread::sleep_for(200ms);
+        check(graph->linksTo("radio-test-spotify","share-spotify-capture")==2,"shutdown restores surviving direct capture");
+    }
+    for (const char* key : {"target.object", "target.node"}) {
+        CaptureFixture retargeted("retargeted-share","radio-test-spotify");
+        {
+            radio::PipeWireAudio audio(config,output);
+            for(int n=0;n<40;++n){audio.service(getpid());std::this_thread::sleep_for(20ms);}
+            check(graph->linksTo("radio-test-spotify","retargeted-share")==0,"direct capture isolated before retarget");
+            graph->route("retargeted-share","radio-browser",key);
+            for(int n=0;n<20;++n){audio.service(getpid());std::this_thread::sleep_for(20ms);}
+        }
+        check(graph->linksTo("radio-test-spotify","retargeted-share")==0 && graph->linksTo("radio-browser","retargeted-share")==2,
+            "shutdown respects a capture retargeted by its user");
+    }
     // Explicit manual moves are respected both while active and at shutdown.
+    auto movedCapture=std::make_unique<CaptureFixture>("manual-share","radio-test-spotify");
     {
         radio::PipeWireAudio audio(config,output);
         for(int n=0;n<50;++n) {audio.service(getpid());std::this_thread::sleep_for(20ms);}
+        check(graph->linksTo("radio-test-spotify","manual-share")==0,"capture isolated before manual move");
         graph->route("radio-test-spotify","radio-browser-output");
         for(int n=0;n<20;++n) {audio.service(getpid());std::this_thread::sleep_for(20ms);}
         check(graph->targetsNode("radio-test-spotify","radio-browser-output"),"manual route not reclaimed");
     }
     check(graph->targetsNode("radio-test-spotify","radio-browser-output"),"shutdown preserves manual route");
+    check(graph->linksTo("radio-test-spotify","manual-share")==2,"manual route relinquishes capture ownership");
+    movedCapture.reset();
     graph->route("radio-test-spotify","radio-test-output");
     {
         radio::PipeWireAudio audio(config,output);
@@ -204,6 +290,9 @@ int main(int argc,char** argv) {
     // A killed plugin process cannot run a destructor. Non-lingering streams must
     // disappear; the following instance must restore journal ownership before takeover.
     sound->volume(.2f);
+    auto crashCapture=std::make_unique<CaptureFixture>("crash-share","radio-test-spotify");
+    auto expiredCapture=std::make_unique<CaptureFixture>("expired-share","radio-test-spotify");
+    std::this_thread::sleep_for(100ms);
     int ready[2];check(pipe(ready)==0,"crash worker pipe");
     posix_spawn_file_actions_t actions;posix_spawn_file_actions_init(&actions);
     posix_spawn_file_actions_adddup2(&actions,ready[1],STDOUT_FILENO);
@@ -215,6 +304,12 @@ int main(int argc,char** argv) {
     char marker{};if(signaled>0)read(ready[0],&marker,1);close(ready[0]);
     kill(child,SIGKILL);waitpid(child,nullptr,0);
     check(marker=='R',"crash worker took exclusive route before SIGKILL");
+    check(graph->linksTo("radio-test-spotify","crash-share")==0,"crash worker isolated direct capture");
+    {std::ifstream journal(std::filesystem::path(data)/"routes");std::string line;unsigned count=0;
+     while(std::getline(journal,line)) count+=line.starts_with("@capture ");
+     check(count==4,"crash journal records both stereo captures");}
+    expiredCapture.reset();std::this_thread::sleep_for(100ms);
+    expiredCapture=std::make_unique<CaptureFixture>("expired-share","radio-browser");
     {
         radio::PipeWireAudio recovered(config,output);
         for(int n=0;n<75;++n) {recovered.service(getpid());std::this_thread::sleep_for(20ms);}
@@ -222,6 +317,11 @@ int main(int argc,char** argv) {
     check(graph->targetsNode("radio-test-spotify","radio-test-output"),"restart restores original route after crash");
     sound->peak=0; std::this_thread::sleep_for(250ms);
     check(sound->peak.load()>1900 && sound->peak.load()<2100,"crash recovery restores Spotify volume limits as well as its route");
+    check(graph->linksTo("radio-test-spotify","crash-share")==2,"crash recovery restores surviving capture");
+    crashCapture->peak=0;std::this_thread::sleep_for(150ms);
+    check(crashCapture->peak.load()>1900 && crashCapture->peak.load()<2100,"restored capture respects desktop volume limits");
+    check(graph->linksTo("radio-test-spotify","expired-share")==0 && graph->linksTo("radio-browser","expired-share")==2,"expired capture identity never inherits recovery links");
+    crashCapture.reset();expiredCapture.reset();
     sound->volume(1.f);
     auto mock=std::make_unique<MockSpotify>();
     mock->playing=true;
@@ -244,7 +344,7 @@ int main(int argc,char** argv) {
     pump(150);
     check(mock->playCount.load()==1,"first station selection resumes the startup pause through MPRIS");
     check(host.samples.load()>10000,"autoplay delivers PCM through the game output callback");
-    mock->playing=true; pump(60);
+    mock->playing=true; host.peak=0; pump(60);
     const auto fullVolumePeak=host.peak.load();
     check(fullVolumePeak>100,"legacy saved zero volume does not silence playback");
     state.radio_volume=.25f; pump(40); host.peak=0; pump(15); // Let the gain fade settle.

@@ -1,5 +1,20 @@
 # Validation results and remaining manual coverage
 
+## Screen-sharing audio regression — 2026-12-19
+
+All seven Linux CTest targets passed. The application-capture regression fails
+against the previous audio backend at `screen sharing preserves in-game Spotify`.
+The fixed backend preserves host PCM output while disconnecting direct Spotify
+captures, leaving the game capture and its output route intact. Coverage includes
+three sharing sessions, name and serial targets, game volume and pause controls,
+normal shutdown, modern and legacy manual retargeting, SIGKILL recovery, and
+expired capture endpoints. Restored captures regain Spotify's desktop volume.
+
+These tests run fully headlessly with private PipeWire, policy-only WirePlumber
+and D-Bus services. Generated audio is consumed in memory; no physical audio
+devices, production Spotify session, game saves or achievement files are used.
+Live Discord/desktop-portal sharing with the running game remains unverified.
+
 ## Secret-station regression — 2026-12-19
 
 All seven Linux CTest targets passed, including 21 Rust adapter tests. The new

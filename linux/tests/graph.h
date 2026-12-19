@@ -46,6 +46,9 @@ public:
         pw_thread_loop_lock(loop);sync();sync();pw_thread_loop_unlock(loop);
     }
     ~Graph(){pw_thread_loop_stop(loop);if(metadata)pw_proxy_destroy(reinterpret_cast<pw_proxy*>(metadata));pw_proxy_destroy(reinterpret_cast<pw_proxy*>(registry));pw_core_disconnect(core);pw_context_destroy(context);pw_thread_loop_destroy(loop);}
+    std::string serial(const std::string& name) {
+        pw_thread_loop_lock(loop);sync();const auto value=nodes.at(id(name)).serial;pw_thread_loop_unlock(loop);return value;
+    }
     void route(const std::string& stream,const std::string& target,const char* key="target.object") {
         pw_thread_loop_lock(loop);
         const auto value=std::string(key)=="target.node" ? std::to_string(id(target)) : nodes.at(id(target)).serial;

@@ -18,6 +18,10 @@ isolated automated coverage and headless title verification of the radio wheel. 
 - Spotify desktop with MPRIS, PipeWire and WirePlumber default metadata.
   PipeWire captures Spotify into a private silent sink. Processed PCM is sent
   through PengVIn's streaming audio API and follows PengVIn's output device.
+  During screen sharing, direct captures targeting Spotify are disconnected
+  while the mod owns its route, so music reaches the share through the game
+  with the game's volume and pause controls. Surviving capture links are
+  restored when ownership ends; manual routing changes are respected.
   Other media players, local files and overlays are deferred.
 
 The Rust adapter uses the pinned `pengvin-mod` SDK in `vendor/pengvin-mod`;
@@ -71,7 +75,7 @@ D-Bus/PipeWire tests. The audio test starts policy-only WirePlumber in isolated
 runtime/config/state directories and does not use your desktop's audio server
 or Spotify. It tests routing isolation, DSP, manual-route ownership, process
 crash/restart recovery, metadata, pause ownership, native volume, Spotify
-owner changes and PipeWire/WirePlumber restart. Adapter tests exercise ABI bounds,
+owner changes, repeated application sharing and PipeWire/WirePlumber restart. Adapter tests exercise ABI bounds,
 refused initialization, callback lifetimes and input serialization.
 
 ## Controls and volume
