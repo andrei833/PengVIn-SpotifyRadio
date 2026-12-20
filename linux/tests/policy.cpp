@@ -21,6 +21,20 @@ int main(int argc,char **argv) {
     state.radio_volume=.25f;
     check(mixState(state,state.timestamp_ns).volume==.25f,"native radio gain reaches the mixer without a private multiplier");
     state.radio_volume=1;
+    ConnectionRetry retry;
+    uint64_t t=1000000000ull;
+    const auto first=t;
+    for (uint64_t ms : {50,150,450,1000,2000,2000}) {
+        retry.failed(t);
+        const auto due=t+ms*1000000ull;
+        check(!retry.ready(due-1) && retry.ready(due),"reconnect deadline");
+        check(retry.keepDisplay(t)==(t-first<750000000ull),"metadata grace never extends");
+        t=due;
+    }
+    retry.connected();
+    check(retry.ready(t) && !retry.keepDisplay(t),"successful connection clears retry");
+    retry.failed(t);
+    check(retry.ready(t+50000000ull),"first retry restored");
     PlaybackPolicy policy; Track track; track.id="one"; track.status="Playing";
     check(policy.update(state,state.timestamp_ns,":1.1",track,false).empty(),"no autoplay by default");
     state.flags |= SR_PAUSED;
