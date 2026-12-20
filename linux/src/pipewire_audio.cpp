@@ -699,10 +699,21 @@ struct PipeWireAudio::Impl {
                 if (p["node.dont-move"]=="true" || p["node.dont-fallback"]=="true") {
                     stats.status="Spotify stream forbids safe routing"; verified=false; continue;
                 }
-                Route route; route.serial=p[PW_KEY_OBJECT_SERIAL]; route.target=sinkSerial; route.original=targets[id];
+                Route route; route.serial=p[PW_KEY_OBJECT_SERIAL]; route.target=sinkSerial;
+                if (const auto orig=targets.find(id); orig!=targets.end() && orig->second) {
+                    if (orig->second->text==sinkSerial) {
+                        // Stream already targets our private sink (e.g. WirePlumber
+                        // stream-restore after player restart). Confirm immediately and
+                        // clear target.object on restore instead of pointing back here.
+                        route.confirmed=true;
+                    } else {
+                        route.original=orig->second;
+                    }
+                }
                 it=routes.emplace(id,std::move(route)).first;
                 journal(); // Persist ownership before changing any desktop route.
-                if (pw_metadata_set_property(metadata,id,"target.object","Spa:Id",sinkSerial.c_str())<0)
+                if (!it->second.confirmed &&
+                    pw_metadata_set_property(metadata,id,"target.object","Spa:Id",sinkSerial.c_str())<0)
                     throw std::runtime_error("PipeWire denied Spotify routing");
             }
             if (it->second.abandoned) { manual=true; continue; }

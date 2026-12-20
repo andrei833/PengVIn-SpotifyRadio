@@ -49,6 +49,14 @@ public:
     std::string serial(const std::string& name) {
         pw_thread_loop_lock(loop);sync();const auto value=nodes.at(id(name)).serial;pw_thread_loop_unlock(loop);return value;
     }
+    std::string findPrefix(const std::string& prefix) {
+        pw_thread_loop_lock(loop);sync();
+        std::string found;
+        for (const auto& [id,node]:nodes) { (void)id; if (node.name.starts_with(prefix)) { found=node.name; break; } }
+        pw_thread_loop_unlock(loop);
+        if (found.empty()) throw std::runtime_error("missing fixture prefix: "+prefix);
+        return found;
+    }
     void route(const std::string& stream,const std::string& target,const char* key="target.object") {
         pw_thread_loop_lock(loop);
         const auto value=std::string(key)=="target.node" ? std::to_string(id(target)) : nodes.at(id(target)).serial;

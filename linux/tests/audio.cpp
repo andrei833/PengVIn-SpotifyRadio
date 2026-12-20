@@ -239,6 +239,35 @@ int main(int argc,char** argv) {
     for (int n=0;n<100 && sound->peak.load()<1900;++n) std::this_thread::sleep_for(20ms);
     check(sound->peak.load()>1900 && sound->peak.load()<2100,"shutdown restores desktop route and the latest Spotify slider value");
     sound->volume(1.f);
+    // Stream-restore can pre-target a restarted player directly at our live
+    // private sink before service() tracks it. Confirm immediately and clear
+    // target.object on shutdown instead of deadlocking waiting for an identical
+    // metadata change notification.
+    {
+        radio::PipeWireAudio audio(config,output);
+        graph->route("radio-test-spotify",graph->findPrefix("spotify-radio.silent."));
+        std::this_thread::sleep_for(100ms);
+        radio::MixState state; state.hardMute=false; state.mode=1; state.gain={1,1}; state.lifetime=400000000;
+        radio::AudioStats stats;
+        for (int n=0; n<60; ++n) {
+            state.time=radio::monotonicNs(); audio.update(state);
+            stats=audio.service(getpid());
+            std::this_thread::sleep_for(20ms);
+        }
+        check(stats.routed==1 && stats.status=="Spotify audio routed",
+            "pre-targeted stream confirms immediately");
+        host.peak=0;
+        for (int n=0; n<30; ++n) {
+            state.time=radio::monotonicNs(); audio.update(state);
+            audio.service(getpid());
+            std::this_thread::sleep_for(20ms);
+        }
+        check(host.peak.load()>9900 && host.peak.load()<10050,
+            "pre-targeted stream delivers game audio");
+    }
+    sound->peak=0;
+    for (int n=0;n<100 && sound->peak.load()<9000;++n) std::this_thread::sleep_for(20ms);
+    check(sound->peak.load()>9000,"pre-targeted stream restores desktop playback on shutdown");
     // Reproduce the live Discord graph: independent captures of Spotify and
     // game audio. Extra Spotify capture must not mute the game's PCM writer.
     {
