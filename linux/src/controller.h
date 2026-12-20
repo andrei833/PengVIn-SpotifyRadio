@@ -59,11 +59,15 @@ inline MixState mixState(const sr_state& s, uint64_t now) {
 // a pause. Session-owner changes and explicit user transport invalidate ownership.
 class PlaybackPolicy {
     bool owned_{}, autoTried_{};
+    unsigned playAttempts_{};
+    uint64_t retryPlayAt_{};
+    void arm() { autoTried_=false; playAttempts_=0; retryPlayAt_=0; }
+    void finishStart() { autoTried_=true; playAttempts_=0; retryPlayAt_=0; }
     std::string owner_, track_, pending_, pendingTrack_;
     uint64_t deadline_{};
 public:
-    void reset() { owned_ = autoTried_ = false; owner_.clear(); track_.clear(); pending_.clear(); deadline_=0; }
-    void userAction() { owned_ = false; pending_.clear(); }
+    void reset() { arm(); owned_=false; owner_.clear(); track_.clear(); pending_.clear(); deadline_=0; }
+    void userAction() { finishStart(); owned_ = false; pending_.clear(); }
     bool pending() const { return !pending_.empty(); }
     void sent(const std::string& method, uint64_t now, const Track& track) {
         pending_=method; pendingTrack_=track.id; deadline_=now+1000000000ull;
@@ -80,28 +84,39 @@ public:
     bool ownsPause() const { return owned_; }
     void acknowledged(const std::string& method, const Track& track) {
         if (method == "Pause") { owned_ = true; track_ = track.id; }
-        else if (method == "Play") owned_ = false;
+        else if (method == "Play") { owned_=false; finishStart(); }
     }
     std::string update(const sr_state& state, uint64_t now, const std::string& owner,
                        const Track& track, bool autoplay) {
         if (owner != owner_) { reset(); owner_ = owner; }
         if (owned_ && (track.status != "Paused" || track.id != track_)) owned_ = false;
-        if (!fresh(state, now) || !pending_.empty()) return {};
+        if (!fresh(state, now)) return {};
         const auto f = state.flags;
+        // A stopped car receiver can retain SELECTED across a vehicle change.
+        // Observe power even while waiting for the previous Pause acknowledgement.
+        if (!(f & SR_SELECTED) || !(f & (SR_PAUSED | SR_POWERED))) arm();
+        if (!pending_.empty()) return {};
         if (!(f & SR_SELECTED)) {
-            autoTried_ = false;
             // Spotify belongs to the title while this mod is active, including
             // before the first tuning. Retry until the player acknowledges Pause.
             if (track.status == "Playing") return "Pause";
             return {};
         }
         const bool blocked = (f & SR_PAUSED) || !(f & SR_POWERED);
-        if (blocked && !(f & (SR_PAUSED | SR_INTERIOR))) autoTried_ = false;
         if (blocked && track.status == "Playing") return "Pause";
         if (!blocked) {
-            const bool start = autoplay && !autoTried_;
-            autoTried_ = true;
-            if (track.status == "Paused" && (owned_ || start)) return "Play";
+            if (track.status == "Playing") finishStart();
+            // The player can refuse Play briefly while rebuilding its audio stream.
+            // Limit retries to this activation and never toggle a playing track.
+            const bool resumable = track.status == "Paused" || track.status == "Stopped";
+            if (resumable && (owned_ || (autoplay && !autoTried_))
+                && now >= retryPlayAt_ && playAttempts_ < 4) {
+                static constexpr uint64_t backoffNs[] = {
+                    200000000ull, 500000000ull, 1000000000ull, 1000000000ull
+                };
+                retryPlayAt_ = now + backoffNs[playAttempts_++];
+                return "Play";
+            }
         }
         return {};
     }

@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <charconv>
+#include <cerrno>
 #include <cstring>
 #include <fstream>
 #include <map>
@@ -175,9 +176,32 @@ struct PipeWireAudio::Impl {
         auto& self = *static_cast<Impl*>(data);
         if (id == PW_ID_CORE && seq == self.syncSequence) { self.synchronized = true; pw_thread_loop_signal(self.loop, false); }
     }
-    static void coreError(void *data, uint32_t, int, int, const char *) {
+    static void coreError(void *data, uint32_t id, int seq, int res, const char *message) {
+        (void)seq;
         auto& self = *static_cast<Impl*>(data);
-        self.failed = true; self.failure = "PipeWire connection or graph operation failed";
+        // Async -ENOENT for a vanished node/client proxy (including "unknown resource <id>"
+        // reported on PW_ID_CORE when the server already dropped that proxy id) is a
+        // normal race during stream churn, not a core disconnect.
+        const uint32_t metadataProxy = self.metadata
+            ? pw_proxy_get_id(reinterpret_cast<pw_proxy*>(self.metadata)) : PW_ID_ANY;
+        bool transientMissing = false;
+        if (res == -ENOENT && id != metadataProxy) {
+            if (id != PW_ID_CORE) {
+                transientMissing = true;
+            } else if (message) {
+                if (const char *at = std::strstr(message, "unknown resource ")) {
+                    uint32_t target{};
+                    const char *start = at + 17;
+                    const auto parsed = std::from_chars(start, start + std::strlen(start), target);
+                    transientMissing = parsed.ec == std::errc{} &&
+                        target != PW_ID_CORE && target != metadataProxy;
+                }
+            }
+        }
+        if (transientMissing) return;
+        self.failed = true;
+        self.failure = "PipeWire error id=" + std::to_string(id) + " res=" + std::to_string(res) +
+            (message && *message ? std::string(": ") + message : "");
         self.routeReady.store(false); pw_thread_loop_signal(self.loop, false);
     }
     static void nodeInfo(void *data, const pw_node_info *info) {
@@ -241,13 +265,17 @@ struct PipeWireAudio::Impl {
                 auto node = std::make_unique<Node>();
                 node->loop=self.loop; node->owner=&self;
                 if (props) { const spa_dict_item *item; spa_dict_for_each(item, props) node->props[item->key] = item->value; }
-                node->proxy = static_cast<pw_node*>(pw_registry_bind(self.registry,id,type,std::min(version,uint32_t(PW_VERSION_NODE)),0));
-                if (!node->proxy) return;
-                static const auto events = [] { pw_node_events e{}; e.version=PW_VERSION_NODE_EVENTS; e.info=nodeInfo; e.param=nodeParam; return e; }();
-                pw_node_add_listener(node->proxy, &node->listener, &events, node.get());
-                if (node->props[PW_KEY_MEDIA_CLASS]=="Stream/Output/Audio") {
-                    uint32_t param=SPA_PARAM_Props;
-                    pw_node_subscribe_params(node->proxy,&param,1);
+                const auto cls = node->props[PW_KEY_MEDIA_CLASS];
+                if (cls.empty() || cls == "Stream/Output/Audio" || cls == "Stream/Input/Audio" ||
+                    node->props[PW_KEY_NODE_NAME] == self.sinkName) {
+                    node->proxy = static_cast<pw_node*>(pw_registry_bind(self.registry,id,type,std::min(version,uint32_t(PW_VERSION_NODE)),0));
+                    if (!node->proxy) return;
+                    static const auto events = [] { pw_node_events e{}; e.version=PW_VERSION_NODE_EVENTS; e.info=nodeInfo; e.param=nodeParam; return e; }();
+                    pw_node_add_listener(node->proxy, &node->listener, &events, node.get());
+                    if (cls == "Stream/Output/Audio") {
+                        uint32_t param=SPA_PARAM_Props;
+                        pw_node_subscribe_params(node->proxy,&param,1);
+                    }
                 }
                 self.nodes.emplace(id, std::move(node));
             } else if (!std::strcmp(type, PW_TYPE_INTERFACE_Client)) {

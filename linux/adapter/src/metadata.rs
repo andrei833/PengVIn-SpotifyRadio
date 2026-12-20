@@ -1472,6 +1472,7 @@ mod tests {
     }
     #[test]
     fn first_detune_clears_spotify_text_without_overwriting_native_or_recycled_fields() {
+        let _lock = crate::tests::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let mut s = registry_services();
         s.memory.call_win64 = call;
         let context = 0xa00000000;

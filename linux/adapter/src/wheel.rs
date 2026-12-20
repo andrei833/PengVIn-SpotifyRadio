@@ -563,6 +563,7 @@ mod tests {
     }
     #[test]
     fn large_radio_registry_tracks_scrolling_and_refuses_ambiguous_or_recycled_tiles() {
+        let _lock = crate::tests::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
         let s = registry_services();
         let context = 0x900000000;
         let slots = context + 0x10000;

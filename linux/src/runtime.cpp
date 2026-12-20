@@ -72,7 +72,7 @@ struct sr_runtime {
         uint32_t pid{};
         uint64_t nextRead{}, acquireUntil{};
         ConnectionRetry retry;
-        bool tuning=false;
+        bool tuning=false, powered=false;
         try {
             while (!stop.load()) {
                 sr_state next;
@@ -83,11 +83,12 @@ struct sr_runtime {
                 try {
                     if (retry.ready(now) && fresh(state,now)) {
                         const bool selected=(effective.flags & (SR_SELECTED|SR_WHEEL))!=0;
-                        if (selected && !tuning) {
+                        const bool active=(effective.flags & (SR_SELECTED|SR_POWERED|SR_PAUSED))==(SR_SELECTED|SR_POWERED);
+                        if ((selected && !tuning) || (active && !powered)) {
                             nextRead=0;
                             acquireUntil=now+1500000000ull;
                         }
-                        tuning=selected;
+                        tuning=selected; powered=active;
                         if (!media) media=std::make_unique<Mpris>();
                         if (media->changed() || now>=nextRead || policy.pending()) {
                             nextRead=now+1000000000ull;
@@ -135,6 +136,7 @@ struct sr_runtime {
                             }
                             policy.observe(track,now);
                             const auto method=policy.update(effective,now,owner,track,true);
+                            if (method=="Play") nextRead=0;
                             if (!method.empty() && media->command(owner,method)) {
                                 policy.sent(method,now,track);
                                 track=media->read(owner);
